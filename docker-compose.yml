@@ -1,0 +1,94 @@
+services:
+
+  # ── SERVICE 1: Web Server (PHP + Apache) ──
+  web:
+    image: php:8.2-apache
+    container_name: medqueue_web
+    ports:
+      - "8080:80"
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      - db
+      - redis
+      - localstack
+    command: >
+      bash -c "
+        docker-php-ext-install mysqli &&
+        pecl install redis &&
+        docker-php-ext-enable redis &&
+        apt-get update && apt-get install -y unzip curl &&
+        curl -sS https://getcomposer.org/installer | php &&
+        mv composer.phar /usr/local/bin/composer &&
+        cd /var/www/html && composer require aws/aws-sdk-php --no-interaction 2>/dev/null || true &&
+        apache2-foreground
+      "
+    networks:
+      - medqueue_net
+
+  # ── SERVICE 2: Database (MySQL) ──
+  db:
+    image: mysql:8.0
+    container_name: medqueue_db
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: antrian_db
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - medqueue_net
+
+  # ── SERVICE 3: Cache & Realtime (Redis) ──
+  redis:
+    image: redis:7-alpine
+    container_name: medqueue_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - medqueue_net
+
+  # ── SERVICE 4: Cloud Emulator (LocalStack FREE) ──
+  localstack:
+    image: localstack/localstack:3.4.0
+    container_name: medqueue_localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=s3
+      - DEFAULT_REGION=us-east-1
+      - AWS_DEFAULT_REGION=us-east-1
+      - LOCALSTACK_AUTH_TOKEN=
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - ./localstack/init.sh:/etc/localstack/init/ready.d/init.sh
+    networks:
+      - medqueue_net
+
+  # ── SERVICE 5 (Bonus): phpMyAdmin ──
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: medqueue_phpmyadmin
+    ports:
+      - "8081:80"
+    environment:
+      PMA_HOST: db
+      PMA_USER: root
+      PMA_PASSWORD: root
+    depends_on:
+      - db
+    networks:
+      - medqueue_net
+
+volumes:
+  db_data:
+  redis_data:
+  localstack_data:
+
+networks:
+  medqueue_net:
+    driver: bridge
