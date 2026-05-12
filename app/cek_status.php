@@ -16,4 +16,4 @@ $stmt->execute();
 $res  = $stmt->get_result();
 $data = $res->fetch_assoc();
 
-echo json_encode($data ?? ['status' => 'tidak_ditemukan']);
+echo json_encode($data ?? ['status' => 'tidak_ditemukan']);``
