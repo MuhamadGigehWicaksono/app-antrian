@@ -32,7 +32,7 @@ $stmtIP = $conn->prepare("SELECT COUNT(*) as total FROM rate_limit WHERE ip = ? 
 $stmtIP->bind_param("ss", $ip, $hariIni);
 $stmtIP->execute();
 $ipCount = $stmtIP->get_result()->fetch_assoc()['total'] ?? 0;
-$batasIP = 999;
+$batasIP = 99;
 
 if (isset($_POST['ambil'])) {
   $nama = trim($_POST['nama'] ?? '');
@@ -193,9 +193,8 @@ if (isset($_SESSION['antrian_nomor']) && ($_SESSION['antrian_tanggal'] ?? '') ==
     <span id="status-text">Sedang menunggu giliran</span>
   </div>
 
-  <div class="alert alert-info" style="margin-top:20px;font-size:13px">
-    💡 Tetap di halaman ini — notifikasi akan muncul otomatis saat Anda dipanggil.
-    Browser akan membacakan nama Anda.
+  <div class="alert alert-info" style="margin-top:16px;font-size:13px">
+    💡 Tetap di halaman ini — notifikasi suara otomatis saat dipanggil.
   </div>
 
   <a href="selesai_antrian.php" class="btn btn-outline" style="text-decoration:none;margin-top:16px">Selesai</a>
@@ -209,26 +208,33 @@ if (isset($_SESSION['antrian_nomor']) && ($_SESSION['antrian_tanggal'] ?? '') ==
 const NOMOR = <?= $nomor ?>;
 const NAMA  = <?= json_encode($nama) ?>;
 let sudahNotif = false;
+let audioCtx   = null;
 
-// ✅ Warm-up: browser butuh interaksi dulu sebelum TTS bisa jalan.
-// Submit form = interaksi, jadi kita "unlock" speechSynthesis segera saat halaman load.
-function warmUpTTS() {
-  const silent = new SpeechSynthesisUtterance('');
-  silent.volume = 0;
-  speechSynthesis.speak(silent);
+// Unlock audio saat user pertama kali klik/tap di halaman
+function unlockAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const s = new SpeechSynthesisUtterance('');
+  s.volume = 0;
+  speechSynthesis.speak(s);
   speechSynthesis.cancel();
+  document.removeEventListener('click', unlockAudio);
+  document.removeEventListener('touchstart', unlockAudio);
 }
-warmUpTTS();
+document.addEventListener('click', unlockAudio);
+document.addEventListener('touchstart', unlockAudio);
 
-// 🔔 Bel menggunakan Web Audio API — tidak perlu file eksternal
+// Coba unlock langsung juga (bekerja di beberapa browser)
+try {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+} catch(e) {}
+
 function bunyikanBel() {
   return new Promise(resolve => {
     try {
-      const ctx  = new (window.AudioContext || window.webkitAudioContext)();
-      const gain = ctx.createGain();
-      gain.connect(ctx.destination);
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
 
-      // Tiga nada bel: tinggi → rendah → tinggi
       const nada = [
         { freq: 880, start: 0,    dur: 0.25 },
         { freq: 659, start: 0.28, dur: 0.25 },
@@ -236,52 +242,35 @@ function bunyikanBel() {
       ];
 
       nada.forEach(({ freq, start, dur }) => {
-        const osc = ctx.createOscillator();
-        const g   = ctx.createGain();
-
-        osc.type      = 'sine';
+        const osc = audioCtx.createOscillator();
+        const g   = audioCtx.createGain();
+        osc.type = 'sine';
         osc.frequency.value = freq;
-
-        // Fade in & out supaya tidak klik
-        g.gain.setValueAtTime(0, ctx.currentTime + start);
-        g.gain.linearRampToValueAtTime(0.6, ctx.currentTime + start + 0.05);
-        g.gain.linearRampToValueAtTime(0, ctx.currentTime + start + dur);
-
+        g.gain.setValueAtTime(0, audioCtx.currentTime + start);
+        g.gain.linearRampToValueAtTime(0.7, audioCtx.currentTime + start + 0.05);
+        g.gain.linearRampToValueAtTime(0, audioCtx.currentTime + start + dur);
         osc.connect(g);
-        g.connect(ctx.destination);
-        osc.start(ctx.currentTime + start);
-        osc.stop(ctx.currentTime + start + dur + 0.05);
+        g.connect(audioCtx.destination);
+        osc.start(audioCtx.currentTime + start);
+        osc.stop(audioCtx.currentTime + start + dur + 0.05);
       });
 
-      // Selesaikan promise setelah bel selesai (~1.1 detik)
-      setTimeout(resolve, 1100);
-    } catch(e) {
-      resolve(); // Lanjut ke TTS walau bel gagal
-    }
+      setTimeout(resolve, 1200);
+    } catch(e) { resolve(); }
   });
 }
 
 async function bunyikanPanggilan() {
-  // 1. Bunyikan bel dulu
   await bunyikanBel();
-
-  // 2. Baru TTS
   speechSynthesis.cancel();
-  setTimeout(() => {
-    const msg = new SpeechSynthesisUtterance(
-      `Pasien atas nama ${NAMA}, nomor antrian ${NOMOR}, silakan menuju ruang pemeriksaan.`
-    );
-    msg.lang   = 'id-ID';
-    msg.rate   = 0.9;
-    msg.pitch  = 1;
-    msg.volume = 1;
-
-    msg.onerror = () => {
-      setTimeout(() => speechSynthesis.speak(msg), 500);
-    };
-
-    speechSynthesis.speak(msg);
-  }, 200);
+  await new Promise(r => setTimeout(r, 300));
+  const msg = new SpeechSynthesisUtterance(
+    `Pasien atas nama ${NAMA}, nomor antrian ${NOMOR}, silakan menuju ruang pemeriksaan.`
+  );
+  msg.lang   = 'id-ID';
+  msg.rate   = 0.85;
+  msg.volume = 1;
+  speechSynthesis.speak(msg);
 }
 
 async function cekStatus() {
@@ -299,20 +288,17 @@ async function cekStatus() {
       box.style.cssText += "font-size:13px;padding:10px 18px;margin:0 auto";
       text.textContent = "Anda dipanggil! Silakan masuk";
 
-      // Bunyikan TTS
+      // Bunyikan bel + TTS
       bunyikanPanggilan();
 
       // Notifikasi browser
       if (Notification.permission === "granted") {
-        new Notification("MedQueue 🔔", {
-          body: `${NAMA} — Nomor ${NOMOR} dipanggil!`
-        });
+        new Notification("MedQueue 🔔", { body: `${NAMA} — Nomor ${NOMOR} dipanggil!` });
       }
     }
-  } catch(e) { /* silent */ }
+  } catch(e) {}
 }
 
-// Minta izin notifikasi
 if ("Notification" in window && Notification.permission === "default") {
   Notification.requestPermission();
 }
